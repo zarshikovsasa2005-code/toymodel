@@ -1,167 +1,251 @@
-# Heavy-Ion Collision Simulation & Volume-Fluctuation Analysis
+# Продуктовая аналитика Google Merchandise Store
 
-A research-oriented Python project based on university coursework on **critical fluctuations in relativistic heavy-ion collisions**.
+В этом проекте я анализировал поведение пользователей Google Merchandise Store на публичном датасете Google Analytics Sample.
 
-The project uses a simplified Monte Carlo toy model to isolate an important statistical effect: **event-by-event fluctuations of the collision volume can generate non-trivial higher-order cumulants even when the particle-production model itself contains no critical physics**.
+Основная задача — пройти типичный цикл продуктового анализа: проверить качество данных, построить воронку, сравнить ключевые сегменты, оценить retention, проверить статистическую значимость различий и предложить дизайн эксперимента.
 
-The focus of this repository is not a realistic detector simulation. Its purpose is to demonstrate how geometry, event selection and centrality-bin width affect statistical observables used in heavy-ion analyses.
+**Стек:** BigQuery SQL, Python, pandas, NumPy, Matplotlib, statsmodels
 
-## Project goal
+## Кратко о результатах
 
-Higher-order cumulants of event-by-event multiplicity distributions are sensitive to fluctuations of the underlying system and are used in searches for the QCD critical point.
+- Проанализировано **903 653 сессии** и **714 167 пользователей**.
+- Общая конверсия сессии в покупку составила **1,28%**.
+- Самый большой отвал внутри строгой последовательной воронки приходится на этап между просмотром товара и добавлением в корзину: **64,53%**.
+- Конверсия в покупку на desktop составила **1,58%**, на mobile — **0,41%**.
+- У returning users конверсия выше, чем у новых пользователей, на всех типах устройств.
+- Referral дал около **46% всех покупок**, хотя на него пришлось только **11,6% сессий**.
+- Weighted retention снизился с **3,39% в M1 до 1,09% в M2 и 0,58% в M3**.
+- Для mobile product page подготовлен дизайн A/B-теста с user-level baseline и расчётом размера выборки.
 
-However, measured cumulants can also receive non-critical contributions. One important source is **volume fluctuations**: events grouped into the same centrality class may correspond to different collision geometries and therefore different numbers of participating nucleons.
+## Данные
 
-The project studies three questions:
-
-1. How does mixing events with different collision geometries distort multiplicity distributions?
-2. How do higher-order cumulants behave in wide and narrow event classes?
-3. Can event selection by `N_part` and Centrality Bin Width Correction (CBWC) suppress the trivial volume-fluctuation contribution?
-
-## Model
-
-The model intentionally keeps the underlying particle-production mechanism simple so that geometry-induced fluctuations can be isolated.
-
-### Collision geometry
-
-Two nuclei are approximated by disks with radius `R`.
-
-The overlap area for impact parameter `b` is modeled as
-
-`S_overlap(b) = 2R² arccos(b / 2R) - (b / 2) sqrt(4R² - b²)`.
-
-The impact parameter is sampled with geometrical probability `P(b) ∝ b`.
-
-The toy model maps collision geometry to an effective number of participants / binary interactions. The centrality dependence is simplified in order to study the statistical effect rather than reproduce a full Glauber model.
-
-### Particle production
-
-For a fixed collision volume, multiplicity is generated from independent Gaussian contributions.
-
-For an event with effective participant count `N_part`, the total multiplicity is modeled with
-
-`<N> = μ N_part` and `σ_N = σ sqrt(N_part)`.
-
-The base single-source distribution is therefore non-critical and approximately Gaussian.
-
-This is deliberate: if non-zero skewness or kurtosis appears after mixing event geometries, it can be attributed to the event-volume distribution rather than to critical dynamics inserted into the generator.
-
-## Statistical observables
-
-The first four cumulants are calculated as:
-
-- `C1 = mean(N)`
-- `C2 = <(N - <N>)²>`
-- `C3 = <(N - <N>)³>`
-- `C4 = <(N - <N>)⁴> - 3 C2²`
-
-The analysis also studies normalized higher-order quantities related to skewness and kurtosis.
-
-## Analysis workflow
+Использован публичный датасет Google Analytics Sample:
 
 ```text
-Impact parameter b
-        ↓
-Collision geometry / overlap
-        ↓
-N_part (event volume)
-        ↓
-Multiplicity generation
-        ↓
-Wide centrality class
-        ↓
-Volume-fluctuation contribution
-        ↓
-Narrow N_part classes / CBWC
-        ↓
-Suppressed non-critical contribution
+bigquery-public-data.google_analytics_sample.ga_sessions_*
 ```
 
-## Main results
+Период данных: **1 августа 2016 — 1 августа 2017**.
 
-### 1. Wide event classes produce non-Gaussian multiplicity distributions
+| Метрика | Значение |
+|---|---:|
+| Сессии | 903 653 |
+| Уникальные пользователи | 714 167 |
+| Сессии с покупкой | 11 552 |
+| Транзакции | 12 115 |
 
-Even though multiplicity at fixed event volume is generated from a Gaussian model, combining events with different `N_part` values changes the shape of the final distribution.
+Официальные материалы Google:
 
-The effect is caused by the mixture of different event volumes inside the same class.
+- [Google Analytics Sample dataset](https://support.google.com/analytics/answer/3437719)
+- [Google Cloud public datasets](https://cloud.google.com/datasets)
 
-### 2. Event selection by multiplicity retains substantial volume fluctuations
+Сырые данные в репозитории не хранятся. SQL-запросы выполняются напрямую в BigQuery, а в `data/` сохранены только небольшие агрегированные таблицы, необходимые для воспроизведения Python-части анализа.
 
-A narrow multiplicity interval can still contain events with a non-trivial spread in `N_part`.
+## Проверка качества данных
 
-This means that selecting events only by observed multiplicity does not necessarily fix the system volume.
+Перед анализом я проверил уникальность сессий и отдельно разобрал случаи с повторяющимися идентификаторами.
 
-The unequal contribution of different `N_part` values inside a class can generate skewness and higher-order cumulant contributions that are not related to critical physics.
+Комбинация `fullVisitorId` и `visitId` повторяется для **898 пар**. При этом у каждой такой пары отличаются `visitStartTime` и дата.
 
-### 3. Narrow `N_part` classes recover the underlying distribution
+После добавления `visitStartTime` составной ключ становится уникальным для всех **903 653 строк**. Поэтому эти записи не удалялись как дубликаты.
 
-When the analysis is repeated for sufficiently narrow `N_part` intervals, the multiplicity distribution approaches the original Gaussian particle-production model.
+Для дальнейшего анализа сессия определяется комбинацией:
 
-In the no-critical-physics toy model, higher-order contributions become small: skewness-related terms approach zero and the fourth-order non-Gaussian contribution is strongly reduced.
+```text
+fullVisitorId + visitId + visitStartTime
+```
 
-This demonstrates that a substantial part of the signal observed in wide classes originates from volume mixing.
+SQL-проверка находится в `sql/00_data_quality.sql`.
 
-### 4. CBWC suppresses centrality-bin-width effects
+## Воронка
 
-Centrality Bin Width Correction is implemented by dividing a broad class into narrow sub-bins, calculating cumulants inside each sub-bin, and averaging the results with event weights.
+Для основной воронки использованы реальные ecommerce-события из `hits.eCommerceAction.action_type`.
 
-The correction substantially reduces the contribution caused by event-volume variation inside the original wide class.
+Этапы:
 
-## Interpretation
+1. все сессии;
+2. просмотр товара;
+3. добавление в корзину;
+4. начало оформления;
+5. покупка.
 
-The key statistical lesson is:
+Воронка построена строго последовательно: каждый следующий этап учитывается только в том случае, если он произошёл после предыдущего по `hitNumber`.
 
-> **A non-zero higher-order cumulant does not automatically imply non-trivial microscopic dynamics. Event selection and fluctuations of the system volume can themselves generate higher-order structure.**
+| Этап | Сессии | Конверсия с предыдущего этапа |
+|---|---:|---:|
+| Все сессии | 903 653 | — |
+| Просмотр товара | 124 188 | 13,74% |
+| Добавление в корзину после просмотра | 44 044 | 35,47% |
+| Checkout после корзины | 17 088 | 38,80% |
+| Покупка после checkout | 9 072 | 53,09% |
 
-This is why centrality definition and bin-width corrections are important when interpreting fluctuation measurements in heavy-ion collisions.
+Самый большой отвал внутри товарной части воронки наблюдается между просмотром товара и добавлением в корзину: **64,53%** сессий не переходят на следующий этап.
 
-The toy model is specifically designed to study this background effect; it does **not** include a QCD critical point or other critical dynamics.
+![Воронка](images/funnel_sequential.png)
 
-## Technologies
+### Почему в проекте есть две метрики покупки
 
-- Python
-- NumPy
-- Matplotlib
-- SciPy
-- Monte Carlo simulation
-- Statistical moments and cumulants
-- Event classification
-- Centrality Bin Width Correction (CBWC)
+В данных есть **11 552 сессии**, в которых зафиксировано событие покупки. Это соответствует общей observed purchase conversion **1,28%**.
 
-## Repository structure
+При этом только **9 072 сессии** содержат полностью наблюдаемую последовательность всех этапов воронки. Доля таких сессий составляет **1,00%**.
+
+Это разные показатели:
+
+- 1,28% — бизнес-метрика наличия покупки в сессии;
+- 1,00% — доля сессий, прошедших через всю строгую последовательность событий.
+
+Я разделяю их, чтобы не смешивать итоговый бизнес-результат и аналитическое определение воронки.
+
+## Сегментация по устройствам
+
+По общей observed purchase conversion desktop заметно опережает mobile и tablet.
+
+| Устройство | Сессии | Покупки | Конверсия в покупку |
+|---|---:|---:|---:|
+| Desktop | 664 479 | 10 528 | **1,58%** |
+| Mobile | 208 725 | 856 | **0,41%** |
+| Tablet | 30 449 | 168 | **0,55%** |
+
+Desktop-конверсия примерно в **3,9 раза выше mobile**.
+
+![Конверсия по устройствам](images/device_observed_purchase_conversion.png)
+
+Само по себе это не доказывает проблему мобильного интерфейса. Разница может быть связана с намерением пользователей, каналом привлечения, составом аудитории и другими факторами. Поэтому я дополнительно посмотрел новые и возвращающиеся сессии.
+
+## Новые и возвращающиеся пользователи
+
+| Тип пользователя | Desktop | Mobile | Tablet |
+|---|---:|---:|---:|
+| New | 0,76% | 0,29% | 0,39% |
+| Returning | 4,39% | 0,87% | 1,16% |
+
+Returning users конвертируются заметно лучше новых пользователей на всех устройствах.
+
+При этом разница между desktop и mobile сохраняется внутри обоих сегментов. Значит, её нельзя объяснить только тем, что на разных устройствах различается доля новых и возвращающихся пользователей.
+
+![Новые и возвращающиеся пользователи](images/user_type_device_conversion.png)
+
+## Каналы привлечения
+
+| Канал | Доля трафика | Конверсия в покупку | Доля покупок |
+|---|---:|---:|---:|
+| Organic Search | 42,22% | 0,90% | 29,80% |
+| Social | 25,02% | 0,05% | 0,90% |
+| Direct | 15,83% | 1,44% | 17,84% |
+| Referral | 11,60% | **5,08%** | **46,07%** |
+| Paid Search | 2,80% | 1,85% | 4,06% |
+| Affiliates | 1,82% | 0,05% | 0,08% |
+| Display | 0,69% | 2,28% | 1,24% |
+
+Referral выделяется высоким качеством трафика: на канал приходится только **11,6% сессий**, но около **46% всех покупок**.
+
+Social, наоборот, даёт около четверти трафика при конверсии всего **0,05%**.
+
+![Каналы привлечения](images/channel_efficiency.png)
+
+По этим данным нельзя делать вывод о прибыльности каналов. Для оценки маркетинговой эффективности нужны расходы на привлечение, выручка и контекст рекламных кампаний.
+
+## Когортный анализ и retention
+
+Пользователи разбиты на когорты по месяцу первого наблюдаемого визита в доступном периоде.
+
+Weighted retention:
+
+- M1 — **3,39%**;
+- M2 — **1,09%**;
+- M3 — **0,58%**.
+
+Retention первого месяца по отдельным когортам находится в диапазоне от **2,84% до 4,28%**.
+
+![Когортный retention](images/cohort_retention_heatmap.png)
+
+![Retention curve](images/retention_curve.png)
+
+Основное наблюдение — пользователи быстро перестают возвращаться после первого месяца. Это делает раннее удержание отдельной зоной для дальнейшего исследования.
+
+## Статистическое сравнение desktop и mobile
+
+Для сравнения observed purchase conversion desktop и mobile использован two-proportion z-test.
+
+Результаты:
+
+- desktop CR — **1,584%**;
+- mobile CR — **0,410%**;
+- абсолютная разница — **1,174 п.п.**;
+- отношение конверсий — примерно **3,86**;
+- z-statistic — **41,26**;
+- p-value — **< 0,001**;
+- 95% доверительный интервал для разницы — примерно **[1,134; 1,215] п.п.**
+
+Различие статистически значимо, но это **не A/B-тест**. Пользователи не распределялись случайным образом между типами устройств, поэтому результат показывает различие между сегментами, а не причинный эффект устройства.
+
+## Дизайн эксперимента
+
+В качестве кандидата для дальнейшей проверки я выбрал mobile product page, потому что на mobile особенно заметен отвал между просмотром товара и добавлением в корзину.
+
+Возможная гипотеза: более заметная кнопка Add to cart и более простой выбор варианта товара повысят вероятность добавления товара в корзину.
+
+Для расчёта baseline использован user-level подход:
+
+- eligible users — **23 102**;
+- converted users — **6 068**;
+- baseline — **26,27%**.
+
+Параметры примера эксперимента:
+
+- randomization unit — пользователь;
+- primary metric — доля пользователей, добавивших товар в корзину после первого eligible product view;
+- MDE — **+5 п.п.**;
+- alpha — **0,05**;
+- power — **80%**;
+- требуется около **1 285 пользователей на группу**;
+- с запасом 10% — около **1 414 пользователей на группу**.
+
+Подробное описание находится в `docs/experiment_design.md`.
+
+## Что я бы исследовал дальше
+
+- причины низкой mobile-конверсии на уровне отдельных этапов и интерфейсных сценариев;
+- revenue per session и revenue per user по каналам привлечения;
+- различия в поведении пользователей по странам и источникам трафика;
+- retention новых пользователей в разрезе каналов привлечения.
+
+## Ограничения
+
+- Датасет публичный, исторический и обезличенный.
+- Сегментные сравнения являются наблюдательными и не позволяют делать причинные выводы.
+- Для самых ранних когорт реальный первый визит пользователя мог произойти до начала доступного периода.
+- У когорт разная доступная длина наблюдения.
+- Конверсия канала сама по себе не показывает ROI без данных о расходах и выручке.
+- Раздел с A/B-тестом содержит только дизайн эксперимента; реального случайного разбиения в данных нет.
+
+## Структура репозитория
 
 ```text
 .
-├── toy_model.py
-├── toy_model2.py
-├── images/
+├── data/
 ├── docs/
+│   └── experiment_design.md
+├── images/
+├── notebooks/
+│   └── analysis.ipynb
+├── sql/
+│   ├── 00_data_quality.sql
+│   ├── 01_data_profiling.sql
+│   ├── 02_sequential_funnel_by_device.sql
+│   ├── 03_monthly_retention.sql
+│   ├── 04_new_vs_returning_by_device.sql
+│   ├── 05_channel_performance.sql
+│   └── 06_experiment_user_level_baseline.sql
 ├── requirements.txt
 └── README.md
 ```
 
-## Suggested figures from the coursework
+## Как запустить
 
-The most useful figures to expose directly in the repository are:
+```bash
+pip install -r requirements.txt
+jupyter notebook notebooks/analysis.ipynb
+```
 
-1. multiplicity distribution for a wide event class;
-2. `N_part` distribution inside a narrow multiplicity class;
-3. multiplicity distribution at fixed / narrow `N_part`;
-4. comparison before and after CBWC;
-5. dependence of higher-order cumulants on event-class definition.
-
-These figures make the central result visually clear: **wide-volume mixing distorts the distribution, while narrow-volume selection and CBWC recover the non-critical baseline.**
-
-## Limitations
-
-- This is a deliberately simplified toy model, not a full Glauber or detector simulation.
-- The mapping between impact parameter and `N_part` / `N_coll` is approximate.
-- Particle production is modeled with a Gaussian baseline.
-- Detector efficiency, acceptance and other experimental corrections are not included.
-- The project isolates volume-fluctuation effects and should not be interpreted as a quantitative prediction for experimental data.
-
-## Context
-
-The work was developed as part of physics coursework on fluctuation observables in relativistic heavy-ion collisions and the search for the QCD critical point.
-
-The broader coursework discusses the connection between cumulants and susceptibilities, experimental measurements of higher-order net-proton fluctuations, and the role of centrality / volume fluctuations in interpreting these observables.
+SQL-запросы можно запускать в BigQuery на публичном датасете Google Analytics Sample. Агрегированные результаты уже сохранены в `data/`, поэтому Python-часть можно открыть и воспроизвести без выгрузки сырых данных.
